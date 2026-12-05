@@ -85,3 +85,6 @@ docs/agent-reports/
 
 # Node dependencies
 node_modules/
+
+# temp files
+memo.md
