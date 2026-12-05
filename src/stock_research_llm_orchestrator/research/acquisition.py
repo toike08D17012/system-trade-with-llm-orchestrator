@@ -403,7 +403,7 @@ def _execute(
     document_index: dict[str, JsonValue] = {}
     pdf_readers: dict[str, Mapping[str, bytes]] = {}
     unavailable_pdf_ids: set[str] = set()
-    direct_pdf_pages: dict[str, dict[str, JsonValue]] = {}
+    direct_pdf_pages: dict[tuple[str, str], dict[str, JsonValue]] = {}
     selected_specialists: set[str] = set(SPECIALISTS)
     shared = dict(acquired)
     rerun_used = False
@@ -480,11 +480,17 @@ def _execute(
             raw = files.get(item.raw_reference.relative_path)
             if direct_pdf_reading and raw is not None and raw.startswith(b"%PDF-"):
                 digest = item.raw_reference.sha256
-                if digest not in direct_pdf_pages:
-                    page_map = pdf_page_map(item, raw)
-                    direct_pdf_pages[digest] = page_map
-                    files[f"pdf-page-maps/{digest}.json"] = _json(page_map)
-                page_map = direct_pdf_pages[digest]
+                text_digest = sha256(item.text.encode()).hexdigest()
+                page_key = (digest, text_digest)
+                if page_key not in direct_pdf_pages:
+                    metadata_path = str(Path(item.raw_reference.relative_path).with_name("document-metadata.json"))
+                    metadata = json.loads(files.get(metadata_path, b"{}"))
+                    extractor = metadata.get("pdf_extractor", "pypdf")
+                    page_map = pdf_page_map(item, raw, extractor)
+                    direct_pdf_pages[page_key] = page_map
+                    filename = f"{digest}-{text_digest}" if extractor == "poppler" else digest
+                    files[f"pdf-page-maps/{filename}.json"] = _json(page_map)
+                page_map = direct_pdf_pages[page_key]
                 value = evidence_catalog(item)
                 value["text"] = json.dumps(
                     {
@@ -556,7 +562,11 @@ def _execute(
                 metadata = json.loads(files[metadata_path]) if metadata_path in files else {}
                 files.update(
                     document_view_files(
-                        key, item, files.get(item.raw_reference.relative_path), metadata.get("media_type")
+                        key,
+                        item,
+                        files.get(item.raw_reference.relative_path),
+                        metadata.get("media_type"),
+                        metadata.get("pdf_extractor", "pypdf"),
                     )
                 )
             summary = document_summaries[key]
@@ -568,10 +578,10 @@ def _execute(
                 "text_sha256": sha256(item.text.encode()).hexdigest(),
             }
             catalog = summary_catalog(item, summary, key)
-            page_map = f"summaries/{key}/page-map.json"
-            if page_map in files:
+            page_map_path = f"summaries/{key}/page-map.json"
+            if page_map_path in files:
                 navigation = json.loads(cast(str, catalog["text"]))
-                navigation["files"]["page_map"] = page_map
+                navigation["files"]["page_map"] = page_map_path
                 catalog["text"] = json.dumps(navigation, ensure_ascii=False)
             catalogs.append(catalog)
         return catalogs
@@ -940,7 +950,9 @@ def _execute(
                                 evidence_request, visible, derived_text=package.get("document.md")
                             )
                         if read_item is not None and read_result["status"] in {"read", "searched"}:
-                            page_map = direct_pdf_pages.get(read_item.raw_reference.sha256)
+                            page_map = direct_pdf_pages.get(
+                                (read_item.raw_reference.sha256, sha256(read_item.text.encode()).hexdigest())
+                            )
                             if page_map is not None:
                                 add_pdf_page_references(read_result, page_map)
                         files[f"evidence-reads/{key}-{request_index}.json"] = _json(read_result)

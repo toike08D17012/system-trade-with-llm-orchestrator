@@ -1,16 +1,14 @@
 """Retain exact source text and deterministic, explicitly derived reader views."""
 
-import io
 import json
 import re
 from hashlib import sha256
 from typing import cast
 
 from pydantic import JsonValue
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from stock_research_llm_orchestrator.contracts.detailed_analysis.v1.acquisition_analysis import AcquiredEvidence
+from stock_research_llm_orchestrator.preparation.pdf_text import pdf_pages
 
 
 _VIEW_LIMITATIONS = (
@@ -20,7 +18,7 @@ _VIEW_LIMITATIONS = (
 )
 
 
-def pdf_page_map(item: AcquiredEvidence, raw: bytes | None) -> dict[str, JsonValue]:
+def pdf_page_map(item: AcquiredEvidence, raw: bytes | None, extractor: str = "pypdf") -> dict[str, JsonValue]:
     """Map physical pages only when extraction reproduces the complete canonical text."""
     metadata: dict[str, JsonValue] = {
         "kind": "retained-document-page-map",
@@ -35,14 +33,8 @@ def pdf_page_map(item: AcquiredEvidence, raw: bytes | None) -> dict[str, JsonVal
         metadata["limitations"] = ["Original PDF bytes are unavailable; physical page spans cannot be verified."]
         return metadata
     try:
-        reader = PdfReader(io.BytesIO(raw), strict=True)
-        if reader.is_encrypted and not reader.decrypt(""):
-            raise ValueError("document_view_pdf_encrypted")
-        page_lines = [
-            [line.strip() for line in page.extract_text(extraction_mode="layout").splitlines() if line.strip()]
-            for page in reader.pages
-        ]
-    except OSError, ValueError, TypeError, KeyError, PdfReadError:
+        page_lines = pdf_pages(raw, extractor)
+    except ValueError:
         metadata["limitations"] = ["Original PDF text could not be extracted; physical page spans are unavailable."]
         return metadata
     if "\n".join(line for lines in page_lines for line in lines) != item.text:
@@ -72,7 +64,7 @@ def pdf_page_map(item: AcquiredEvidence, raw: bytes | None) -> dict[str, JsonVal
 
 
 def document_view_files(
-    key: str, item: AcquiredEvidence, raw: bytes | None, media_type: str | None
+    key: str, item: AcquiredEvidence, raw: bytes | None, media_type: str | None, extractor: str = "pypdf"
 ) -> dict[str, bytes]:
     """Build content-only views without changing canonical text or inventing source structure.
 
@@ -81,6 +73,7 @@ def document_view_files(
         item: Evidence containing the immutable canonical extracted text.
         raw: Original bytes, when available for physical PDF page verification.
         media_type: Original media type, or None when it is unknown.
+        extractor: Recorded PDF text extraction method.
 
     Returns:
         Exact text, a line-numbered Markdown view, and PDF page-map metadata when applicable.
@@ -89,7 +82,7 @@ def document_view_files(
     files = {f"{prefix}/source.txt": item.text.encode()}
     limitations = [_VIEW_LIMITATIONS]
     if media_type == "application/pdf":
-        page_map = pdf_page_map(item, raw)
+        page_map = pdf_page_map(item, raw, extractor)
         files[f"{prefix}/page-map.json"] = (json.dumps(page_map, ensure_ascii=False, indent=2) + "\n").encode()
         limitations.append(f"Physical PDF page mapping status: {page_map['status']}.")
         limitations.extend(str(message) for message in cast(list[JsonValue], page_map["limitations"]))

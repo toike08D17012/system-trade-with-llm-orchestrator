@@ -55,6 +55,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         unzip \
         file \
         procps \
+        poppler-utils \
         sudo \
         "shellcheck=${SHELLCHECK_VERSION}" \
         "shfmt=${SHFMT_VERSION}" \

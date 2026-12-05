@@ -1,7 +1,6 @@
 """Turn a locally acquired public document into the next research-draft input."""
 
 import argparse
-import io
 import json
 from collections.abc import Mapping
 from hashlib import sha256
@@ -10,10 +9,9 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import Field
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from stock_research_llm_orchestrator.contracts.base import StrictContractModel
+from stock_research_llm_orchestrator.preparation.pdf_text import pdf_pages
 from stock_research_llm_orchestrator.preparation.research_draft import (
     DraftEvidence,
     DraftInput,
@@ -60,16 +58,10 @@ class _HtmlText(HTMLParser):
             self.parts.append(data)
 
 
-def extract_text(body: bytes, media_type: str) -> str:
+def extract_text(body: bytes, media_type: str, *, pdf_extractor: str = "pypdf") -> str:
     """Extract searchable text without issuer-specific document assumptions."""
     if media_type == "application/pdf":
-        try:
-            reader = PdfReader(io.BytesIO(body), strict=True)
-            if reader.is_encrypted and not reader.decrypt(""):
-                raise ValueError("follow_up_pdf_encrypted")
-            text = "\n\n".join(page.extract_text(extraction_mode="layout") for page in reader.pages)
-        except OSError, ValueError, TypeError, KeyError, PdfReadError:
-            raise ValueError("follow_up_pdf_invalid") from None
+        text = "\n".join(line for page in pdf_pages(body, pdf_extractor) for line in page)
     elif media_type in {"text/plain", "text/html"}:
         try:
             decoded = body.decode("utf-8-sig")

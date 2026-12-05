@@ -1,6 +1,7 @@
 """Exercise standard acquisition turns, evidence epochs and exact offline replay."""
 
 import json
+import subprocess
 from hashlib import sha256
 from typing import cast
 
@@ -15,6 +16,7 @@ from stock_research_llm_orchestrator.contracts.detailed_analysis.v1.acquisition_
     AcquisitionRequest,
     AcquisitionResult,
 )
+from stock_research_llm_orchestrator.preparation.pdf_text import acquisition_pdf_pages
 from stock_research_llm_orchestrator.preparation.research_acquisition import request_sha256
 from stock_research_llm_orchestrator.preparation.research_follow_up import extract_text
 from stock_research_llm_orchestrator.research.acquisition import replay_saved_bundle, run_workflow, validate_bundle
@@ -1195,10 +1197,25 @@ def test_integration_selects_researchers_and_reuses_pdf_reader(selected: list[st
     assert replay_saved_bundle(files, _inputs(), config) == files
 
 
-def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter() -> None:
+@pytest.mark.parametrize("use_poppler", [False, True])
+def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter(
+    monkeypatch: pytest.MonkeyPatch, use_poppler: bool
+) -> None:
     """Read a physical page from the original and reconstruct it offline."""
     raw = _pdf("Overview", "Dividend forecast")
-    text = extract_text(raw, "application/pdf")
+    if use_poppler:
+
+        def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            assert command == ["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"]
+            assert kwargs["input"] == raw
+            return subprocess.CompletedProcess(command, 0, b"Overview\fDividend forecast\nEPS 198.53\f")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        extractor, pages = acquisition_pdf_pages(raw)
+        assert extractor == "poppler"
+        text = "\n".join(line for page in pages for line in page)
+    else:
+        text = extract_text(raw, "application/pdf")
 
     def acquire(request: AcquisitionRequest, role: str, turn: int) -> tuple[AcquisitionResult, dict[str, bytes]]:
         result, files = _acquire(request, role, turn)
@@ -1207,6 +1224,8 @@ def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter() -
         metadata_path = "document-metadata.json"
         metadata = json.loads(files[metadata_path])
         metadata["media_type"] = "application/pdf"
+        if use_poppler:
+            metadata["pdf_extractor"] = "poppler"
         files[metadata_path] = json.dumps(metadata).encode()
         return result.model_copy(
             update={
@@ -1232,7 +1251,9 @@ def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter() -
                 )
             reads = cast(list[dict[str, JsonValue]], request.data["evidence_reads"])
             assert reads[0]["selected_lines"] == [{"line": 2, "text": "Dividend forecast"}]
-            assert reads[0]["physical_pages"] == [{"physical_page": 2, "start_line": 2, "end_line": 2}]
+            assert reads[0]["physical_pages"] == [
+                {"physical_page": 2, "start_line": 2, "end_line": 3 if use_poppler else 2}
+            ]
         return _final(request)
 
     config = load_agent_configuration(PROFILE)
@@ -1247,5 +1268,7 @@ def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter() -
         direct_pdf_reading=True,
     )
     assert not any(name.startswith("pdf-readers/") for name in files)
-    assert f"pdf-page-maps/{sha256(raw).hexdigest()}.json" in files
+    digest = sha256(raw).hexdigest()
+    page_map_name = f"{digest}-{sha256(text.encode()).hexdigest()}" if use_poppler else digest
+    assert f"pdf-page-maps/{page_map_name}.json" in files
     assert replay_saved_bundle(files, _inputs(), config) == files

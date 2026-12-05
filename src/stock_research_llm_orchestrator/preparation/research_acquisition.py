@@ -28,6 +28,7 @@ from stock_research_llm_orchestrator.preparation.market_evidence import (
     JPX_WORKBOOK_URL,
     _acquisition_metadata,
 )
+from stock_research_llm_orchestrator.preparation.pdf_text import acquisition_pdf_pages
 from stock_research_llm_orchestrator.preparation.public_ir_follow_up import acquire_public_document
 from stock_research_llm_orchestrator.preparation.research_follow_up import extract_text
 from stock_research_llm_orchestrator.sources.jpx.current_list import JpxCurrentListAdapter
@@ -208,7 +209,12 @@ def validate_acquisition(request: AcquisitionRequest, result: AcquisitionResult,
                 or evidence.source_id != request.classification
                 or evidence.source_reference != request.url
                 or metadata["retrieved_at"] != evidence.retrieved_at
-                or extract_text(files[ref.relative_path], metadata["media_type"]) != evidence.text
+                or extract_text(
+                    files[ref.relative_path],
+                    metadata["media_type"],
+                    pdf_extractor=metadata.get("pdf_extractor", "pypdf"),
+                )
+                != evidence.text
             ):
                 raise ValueError("acquisition_document_reconstruction_mismatch")
 
@@ -513,6 +519,20 @@ class ResearchAcquisitionExecutor:
         self._approval("public-web", 1)
         policy_path = self.approval_root / "public-web/v1.yaml"
         files[prefix + "/owner-public-policy.yaml"] = policy_path.read_bytes()
+        extraction: dict[str, str] = {}
+        text = ""
+
+        def validate_body(body: bytes, media_type: str) -> None:
+            nonlocal text
+            if media_type == "application/pdf":
+                extractor, pages = acquisition_pdf_pages(body)
+                extraction["pdf_extractor"] = extractor
+                text = "\n".join(line for page in pages for line in page)
+                if not text:
+                    raise ValueError("follow_up_text_empty")
+            else:
+                text = extract_text(body, media_type)
+
         receipt = acquire_public_document(
             url=request.url,
             allowed_host=urlsplit(request.url).hostname or "",
@@ -524,6 +544,7 @@ class ResearchAcquisitionExecutor:
             clock=self.clock,
             transport=self.transport,
             audit=events.append,
+            validate_body=validate_body,
         )
         raw_path = prefix + "/document.bin"
         files[raw_path] = receipt.body
@@ -535,6 +556,7 @@ class ResearchAcquisitionExecutor:
                 "physical_attempt_id": receipt.physical_attempt_id,
                 "classification": source,
                 "authorization": "repository-owner-public-web-acquisition-policy-2026-11-14",
+                **extraction,
             }
         )
         return AcquiredEvidence(
@@ -543,7 +565,7 @@ class ResearchAcquisitionExecutor:
             source_reference=request.url,
             retrieved_at=receipt.retrieved_at,
             raw_reference=_reference(raw_path, receipt.body),
-            text=extract_text(receipt.body, receipt.media_type),
+            text=text,
             validation="verified",
         )
 
