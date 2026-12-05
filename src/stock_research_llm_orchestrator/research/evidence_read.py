@@ -83,3 +83,21 @@ def read_evidence(
             {"line": index, "text": lines[index - 1]} for index in range(request.start_line, request.end_line + 1)
         ],
     }
+
+
+def add_pdf_page_references(result: dict[str, JsonValue], page_map: Mapping[str, JsonValue]) -> None:
+    """Attach only physical pages whose verified spans intersect the selected lines."""
+    if page_map["status"] != "mapped":
+        return
+    if result["status"] == "searched":
+        selected = set(cast(list[int], result["matching_lines"]))
+    else:
+        selected = {line["line"] for line in cast(list[dict[str, int]], result["selected_lines"])}
+    spans = cast(list[dict[str, int | None]], page_map["pages"])
+    result["physical_pages"] = [
+        cast(dict[str, JsonValue], span)
+        for span in spans
+        if (start := span["start_line"]) is not None
+        and (end := span["end_line"]) is not None
+        and any(start <= line <= end for line in selected)
+    ]

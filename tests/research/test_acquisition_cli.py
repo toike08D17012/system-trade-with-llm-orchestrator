@@ -173,7 +173,11 @@ def test_public_live_default_prepares_baseline_and_supports_all_role_acquisition
     assert asked == set(RESEARCH_ROLES)
     log = json.loads((live / "acquisition-log.json").read_bytes())
     assert {entry["role"] for entry in log} == set(RESEARCH_ROLES)
-    assert (live / "report.md").is_file()
+    assert manifest["report_completion_policy"] is True
+    report = (live / "report.md").read_text()
+    assert "> 一次レビュー：通過。" in report
+    assert "運用上の完了条件は一次レビュー通過、保存バンドルの検証、オフライン再生の成功。" in report
+    assert "正式な収束・最終鮮度確認・分析完了は未達" not in report
     assert len(summary_calls) == 1
     assert len(corrected_reviews) == 1
     assert len(overlap_retries) == 1

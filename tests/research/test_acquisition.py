@@ -16,11 +16,13 @@ from stock_research_llm_orchestrator.contracts.detailed_analysis.v1.acquisition_
     AcquisitionResult,
 )
 from stock_research_llm_orchestrator.preparation.research_acquisition import request_sha256
+from stock_research_llm_orchestrator.preparation.research_follow_up import extract_text
 from stock_research_llm_orchestrator.research.acquisition import replay_saved_bundle, run_workflow, validate_bundle
 from stock_research_llm_orchestrator.research.directed import DirectedMainTurn, ReviewResponse
 from stock_research_llm_orchestrator.research.workflow import ResearchRequest
 
 from .test_configured import PROFILE, ROOT
+from .test_document_view import _pdf
 from .test_web import _invoke as web_response
 from .test_workflow import _inputs
 
@@ -270,6 +272,9 @@ def test_unavailable_route_returns_status_then_allows_an_alternative(status: str
                 entries = cast(list[dict[str, JsonValue]], request.data["last_acquisition_results"])
                 result = cast(dict[str, JsonValue], entries[0]["result"])
                 assert result["status"] == status
+                assert entries[0]["target"] == _request().model_dump(mode="json", exclude={"purpose"})
+                assert ("next_action" in entries[0]) == (status != "waiting")
+                assert "attempt_references" not in result
                 alternative = _request().model_copy(update={"url": "https://example.com/alternative"})
                 return WebTurnResult(
                     json.dumps(
@@ -282,6 +287,14 @@ def test_unavailable_route_returns_status_then_allows_an_alternative(status: str
                     ).encode(),
                     b"",
                 )
+            if turns == 3:
+                prior = cast(list[dict[str, JsonValue]], request.data["own_previous_acquisition_results"])
+                assert prior[0]["result"] == {
+                    "status": status,
+                    "validation": "pending",
+                    "detail": "Explicit acquisition status, not an acquired original.",
+                    "evidence_ids": [],
+                }
         return _final(request)
 
     def acquire(request: AcquisitionRequest, role: str, turn: int) -> tuple[AcquisitionResult, dict[str, bytes]]:
@@ -306,7 +319,13 @@ def test_unavailable_route_returns_status_then_allows_an_alternative(status: str
         return result, files
 
     files = run_workflow(
-        _inputs(), load_agent_configuration(PROFILE), invoke, INSTRUCTIONS, mode="replay", acquire=acquire
+        _inputs(),
+        load_agent_configuration(PROFILE),
+        invoke,
+        INSTRUCTIONS,
+        mode="replay",
+        acquire=acquire,
+        compact_acquisition_context=True,
     )
     assert outcomes == ["https://example.com/filing", "https://example.com/alternative"]
     assert json.loads(files["manifest.json"])["status"] == "completed"
@@ -507,6 +526,30 @@ def test_retained_evidence_reads_resume_every_role_without_external_acquisition(
                 lines = cast(list[dict[str, JsonValue]], reads[0]["selected_lines"])
                 assert lines == [{"line": 1, "text": "A neutral original filing."}]
                 assert json.dumps(request.data).count("A neutral original filing.") == 1
+                return WebTurnResult(
+                    json.dumps(
+                        {
+                            "kind": "acquire",
+                            "requests": [
+                                {
+                                    "operation": "search_evidence",
+                                    "evidence_id": "acquired-filing",
+                                    "query": "neutral",
+                                    "start_line": None,
+                                    "end_line": None,
+                                }
+                            ],
+                            "state": "Look up another reference",
+                            "payload": None,
+                        }
+                    ).encode(),
+                    b"",
+                )
+            if steps == 4:
+                reads = cast(list[dict[str, JsonValue]], request.data["evidence_reads"])
+                assert "selected_lines" not in reads[0]
+                assert reads[0]["status"] == "read"
+                assert reads[1]["matching_lines"] == [1]
         return _final(request)
 
     def acquire(request: AcquisitionRequest, role: str, turn: int) -> tuple[AcquisitionResult, dict[str, bytes]]:
@@ -515,7 +558,13 @@ def test_retained_evidence_reads_resume_every_role_without_external_acquisition(
         return _acquire(request, role, turn)
 
     files = run_workflow(
-        _inputs(), load_agent_configuration(PROFILE), invoke, INSTRUCTIONS, mode="replay", acquire=acquire
+        _inputs(),
+        load_agent_configuration(PROFILE),
+        invoke,
+        INSTRUCTIONS,
+        mode="replay",
+        acquire=acquire,
+        compact_acquisition_context=True,
     )
     assert acquisitions == 1
     assert f"evidence-reads/{selected_role}-1-0.json" in files
@@ -1143,4 +1192,60 @@ def test_integration_selects_researchers_and_reuses_pdf_reader(selected: list[st
     else:
         assert files[f"pdf-readers/{sha256(raw).hexdigest()}/status.json"] == b'{"status":"failed"}'
         assert not any(name.startswith("responses/document_summary-") for name in files)
+    assert replay_saved_bundle(files, _inputs(), config) == files
+
+
+def test_direct_pdf_reading_uses_verified_original_pages_without_a_converter() -> None:
+    """Read a physical page from the original and reconstruct it offline."""
+    raw = _pdf("Overview", "Dividend forecast")
+    text = extract_text(raw, "application/pdf")
+
+    def acquire(request: AcquisitionRequest, role: str, turn: int) -> tuple[AcquisitionResult, dict[str, bytes]]:
+        result, files = _acquire(request, role, turn)
+        files["filing.txt"] = raw
+        reference = _reference("filing.txt", raw)
+        metadata_path = "document-metadata.json"
+        metadata = json.loads(files[metadata_path])
+        metadata["media_type"] = "application/pdf"
+        files[metadata_path] = json.dumps(metadata).encode()
+        return result.model_copy(
+            update={
+                "files": (reference, _reference(metadata_path, files[metadata_path]), result.files[2]),
+                "evidence": (result.evidence[0].model_copy(update={"raw_reference": reference, "text": text}),),
+            }
+        ), files
+
+    def invoke(request: ResearchRequest) -> WebTurnResult:
+        assert not request.stage.startswith("document_summary-")
+        if request.stage.startswith("reassessment-selection-"):
+            assert "direct_pdf_text" in json.dumps(request.data["changed_documents"])
+            return WebTurnResult(b'{"roles":[],"reason":"No change to the scenarios"}', b"")
+        if request.stage == "track_a_capital" and request.data["evidence_epoch"] == 1:
+            if not request.data.get("last_acquisition_results"):
+                return _acquisition_turn()
+            if not request.data.get("evidence_reads"):
+                assert "direct_pdf_text" in json.dumps(request.data["acquired_evidence"])
+                return WebTurnResult(
+                    b'{"kind":"acquire","requests":[{"operation":"read_evidence","evidence_id":"acquired-filing",'
+                    b'"query":null,"start_line":2,"end_line":2}],"state":"Read original","payload":null}',
+                    b"",
+                )
+            reads = cast(list[dict[str, JsonValue]], request.data["evidence_reads"])
+            assert reads[0]["selected_lines"] == [{"line": 2, "text": "Dividend forecast"}]
+            assert reads[0]["physical_pages"] == [{"physical_page": 2, "start_line": 2, "end_line": 2}]
+        return _final(request)
+
+    config = load_agent_configuration(PROFILE)
+    files = run_workflow(
+        _inputs(),
+        config,
+        invoke,
+        INSTRUCTIONS,
+        mode="replay",
+        acquire=acquire,
+        execution_profile="parallel_incremental_v5",
+        direct_pdf_reading=True,
+    )
+    assert not any(name.startswith("pdf-readers/") for name in files)
+    assert f"pdf-page-maps/{sha256(raw).hexdigest()}.json" in files
     assert replay_saved_bundle(files, _inputs(), config) == files

@@ -1,5 +1,7 @@
 # PDF共有資料の変換と計測
 
+新規の銘柄調査では専用のPDF変換エージェントを起動しません。この文書は旧実行の再開と手動の変換・比較に関する説明です。
+
 DockerのPython環境には、ビルド時と起動時に本体の `pdf` extra が入ります。調査本体は同じPythonで変換モジュールを起動します。Doclingのモデルは初回に取得します。LLM補正には実行環境で認証済みのCodex CLIが必要です。
 
 ホストで実行する場合はリポジトリルートで `UV_PROJECT_ENVIRONMENT="$PWD/.venv" uv sync --project . --locked --extra pdf` を実行します。以下のコマンドは、その仮想環境かDocker内のPythonで実行します。

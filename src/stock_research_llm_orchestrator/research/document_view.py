@@ -20,7 +20,7 @@ _VIEW_LIMITATIONS = (
 )
 
 
-def _pdf_page_map(item: AcquiredEvidence, raw: bytes | None) -> dict[str, JsonValue]:
+def pdf_page_map(item: AcquiredEvidence, raw: bytes | None) -> dict[str, JsonValue]:
     """Map physical pages only when extraction reproduces the complete canonical text."""
     metadata: dict[str, JsonValue] = {
         "kind": "retained-document-page-map",
@@ -89,7 +89,7 @@ def document_view_files(
     files = {f"{prefix}/source.txt": item.text.encode()}
     limitations = [_VIEW_LIMITATIONS]
     if media_type == "application/pdf":
-        page_map = _pdf_page_map(item, raw)
+        page_map = pdf_page_map(item, raw)
         files[f"{prefix}/page-map.json"] = (json.dumps(page_map, ensure_ascii=False, indent=2) + "\n").encode()
         limitations.append(f"Physical PDF page mapping status: {page_map['status']}.")
         limitations.extend(str(message) for message in cast(list[JsonValue], page_map["limitations"]))

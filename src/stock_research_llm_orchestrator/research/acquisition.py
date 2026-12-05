@@ -79,8 +79,12 @@ from stock_research_llm_orchestrator.research.document_summary import (
     summary_request,
     validate_summary_response,
 )
-from stock_research_llm_orchestrator.research.document_view import document_view_files
-from stock_research_llm_orchestrator.research.evidence_read import evidence_catalog, read_evidence
+from stock_research_llm_orchestrator.research.document_view import document_view_files, pdf_page_map
+from stock_research_llm_orchestrator.research.evidence_read import (
+    add_pdf_page_references,
+    evidence_catalog,
+    read_evidence,
+)
 from stock_research_llm_orchestrator.research.incremental import (
     COMPACT_INPUT_INSTRUCTIONS,
     DOWNSTREAM_REASSESSMENT_INSTRUCTIONS,
@@ -198,6 +202,16 @@ def _result_excerpt(result: AcquisitionResult) -> dict[str, JsonValue]:
     return value
 
 
+def _acquisition_summary(result: AcquisitionResult) -> dict[str, JsonValue]:
+    """Keep the decision-relevant result while the receipt remains in the bundle."""
+    return {
+        "status": result.status,
+        "validation": result.validation,
+        "detail": result.detail,
+        "evidence_ids": [item.evidence_id for item in result.evidence],
+    }
+
+
 def _common_evidence_changed(previous: Mapping[str, AcquiredEvidence], current: Mapping[str, AcquiredEvidence]) -> bool:
     """Ignore receipt aliases while preserving original bytes and all interpretation/validation state."""
 
@@ -307,6 +321,9 @@ def _execute(
     stable_evidence_from_epoch: int | None = None,
     batch_common_updates_from_epoch: int | None = None,
     execution_profile: str | None = None,
+    report_completion_policy: bool = False,
+    compact_acquisition_context: bool = False,
+    direct_pdf_reading: bool = False,
     build_pdf_reader: PdfReaderBuilder | None = None,
     second_opinion: SecondOpinion | None = None,
 ) -> dict[str, bytes]:
@@ -386,6 +403,7 @@ def _execute(
     document_index: dict[str, JsonValue] = {}
     pdf_readers: dict[str, Mapping[str, bytes]] = {}
     unavailable_pdf_ids: set[str] = set()
+    direct_pdf_pages: dict[str, dict[str, JsonValue]] = {}
     selected_specialists: set[str] = set(SPECIALISTS)
     shared = dict(acquired)
     rerun_used = False
@@ -460,6 +478,31 @@ def _execute(
                 catalogs.append(_evidence_excerpt(item))
                 continue
             raw = files.get(item.raw_reference.relative_path)
+            if direct_pdf_reading and raw is not None and raw.startswith(b"%PDF-"):
+                digest = item.raw_reference.sha256
+                if digest not in direct_pdf_pages:
+                    page_map = pdf_page_map(item, raw)
+                    direct_pdf_pages[digest] = page_map
+                    files[f"pdf-page-maps/{digest}.json"] = _json(page_map)
+                page_map = direct_pdf_pages[digest]
+                value = evidence_catalog(item)
+                value["text"] = json.dumps(
+                    {
+                        "kind": "direct_pdf_text",
+                        "line_count": page_map["line_count"],
+                        "text_sha256": page_map["text_sha256"],
+                        "page_map_status": page_map["status"],
+                        "available_operations": ["search_evidence", "read_evidence"],
+                        "note": (
+                            "Read selected lines extracted from the original PDF and cite the evidence ID "
+                            "and physical page when returned. Verify ambiguous tables or figures with another "
+                            "source; image-only content is not extracted."
+                        ),
+                    },
+                    ensure_ascii=False,
+                )
+                catalogs.append(value)
+                continue
             if selective and raw is not None and raw.startswith(b"%PDF-"):
                 digest = item.raw_reference.sha256
                 prefix = f"pdf-readers/{digest}/"
@@ -632,7 +675,10 @@ def _execute(
                 "observed_price": role_price,
                 "claim_prefix": role + "-",
                 "evidence_epoch": epoch,
-                "acquisition_results": [_result_excerpt(result) for result in baseline_results],
+                "acquisition_results": [
+                    (_acquisition_summary(result) if compact_acquisition_context else _result_excerpt(result))
+                    for result in baseline_results
+                ],
             }
             name = "aggregate.md"
             if role in SPECIALISTS:
@@ -676,7 +722,14 @@ def _execute(
                 )
             if summaries_enabled:
                 instruction += "\n\n" + NAVIGATION_INSTRUCTIONS
-            if markdown_only:
+            if direct_pdf_reading:
+                instruction += (
+                    "\n\nUse standard acquisition for PDF URLs, then search and read selected source lines "
+                    "from the original PDF. Cite the evidence ID and physical page when verified. "
+                    "If a figure, scanned page, or table layout is unclear, seek an alternative source "
+                    "or disclose the gap."
+                )
+            elif markdown_only:
                 instruction += (
                     "\n\nPDF policy overrides other reading instructions. Never open, download, or read a PDF "
                     "through native Web or other tools. Request standard acquisition for PDF URLs so the document "
@@ -753,6 +806,7 @@ def _execute(
                 sha256(_json(result)).hexdigest(): index for index, result in enumerate(read_results)
             }
             own_statuses = list(own_previous_statuses.get(role, []))
+            latest_read_indices: set[int] = set()
             while True:
                 turn_index = calls[role]
                 calls[role] += 1
@@ -779,6 +833,18 @@ def _execute(
                 data["observed_price"] = role_price
                 data["own_previous_turns"] = list(history)
                 request_data = compact_request(data) if optimized else dict(data)
+                if compact_acquisition_context and read_results:
+                    request_data["evidence_reads"] = [
+                        {
+                            key: value
+                            for key, value in cast(dict[str, JsonValue], result).items()
+                            if index in latest_read_indices or key not in {"selected_lines", "matching_lines"}
+                        }
+                        for index, result in enumerate(read_results)
+                    ]
+                    request_data["evidence_read_history_note"] = (
+                        "Older entries are references. Use read_evidence or search_evidence for any needed text."
+                    )
                 request = ResearchRequest(role, provider, instruction, request_data, turn_model, agent)
                 files[f"requests/{key}.json"] = _reference_body(request, alias)
                 turn = yield request
@@ -857,6 +923,7 @@ def _execute(
                     break
                 results: list[JsonValue] = []
                 last_reads: list[JsonValue] = []
+                latest_read_indices.clear()
                 for request_index, raw_request in enumerate(cast(list[dict[str, JsonValue]], body_data["requests"])):
                     if raw_request["operation"] in {"search_evidence", "read_evidence"}:
                         evidence_request = EvidenceReadRequest.model_validate_json(json.dumps(raw_request))
@@ -872,12 +939,17 @@ def _execute(
                             read_result = read_evidence(
                                 evidence_request, visible, derived_text=package.get("document.md")
                             )
+                        if read_item is not None and read_result["status"] in {"read", "searched"}:
+                            page_map = direct_pdf_pages.get(read_item.raw_reference.sha256)
+                            if page_map is not None:
+                                add_pdf_page_references(read_result, page_map)
                         files[f"evidence-reads/{key}-{request_index}.json"] = _json(read_result)
                         result_hash = sha256(_json(read_result)).hexdigest()
                         read_repeats[result_hash] = read_repeats.get(result_hash, 0) + 1
                         if result_hash not in read_result_indices:
                             read_result_indices[result_hash] = len(read_results)
                             read_results.append(read_result)
+                        latest_read_indices.add(read_result_indices[result_hash])
                         last_reads.append(
                             {
                                 "result_sha256": result_hash,
@@ -941,11 +1013,24 @@ def _execute(
                         files[f"acquisitions/{index}/files/{path}"] = value
                     acquisition_log.append({"role": role, "turn": turn_index, "index": index, "reused_index": reuse})
                     entry: dict[str, JsonValue] = {
-                        "result": _result_excerpt(result),
+                        "result": (
+                            _acquisition_summary(result) if compact_acquisition_context else _result_excerpt(result)
+                        ),
                         "reused_index": reuse,
                         "no_progress": repeats[repetition_key] > 1,
                     }
+                    if compact_acquisition_context:
+                        entry["target"] = target
+                        if result.status not in {"acquired", "waiting"} or result.validation == "rejected":
+                            entry["next_action"] = (
+                                "Use an alternative source or finalize with this evidence gap. "
+                                "Repeating this exact target reuses the recorded outcome."
+                            )
                     results.append(entry)
+                    if compact_acquisition_context:
+                        own_statuses = [
+                            prior for prior in own_statuses if cast(dict[str, JsonValue], prior).get("target") != target
+                        ]
                     own_statuses.append(entry)
                     for result_item in result.evidence:
                         item = _bundle_evidence(result_item, f"acquisitions/{index}/files/")
@@ -959,6 +1044,10 @@ def _execute(
                 if stalled is not None:
                     break
                 data["last_acquisition_results"] = results
+                if compact_acquisition_context:
+                    data["own_previous_acquisition_results"] = [
+                        status for status in own_statuses if status not in results
+                    ]
                 data["evidence_reads"] = list(read_results)
                 data["last_evidence_read_results"] = last_reads
                 data["continuation_state"] = body_data["state"]
@@ -1277,7 +1366,12 @@ def _execute(
             f"{task['security']['security_code']} ({task['security']['mic']})",
         )
         files["report.md"] = (
-            render_report(*report_args, price=report_price, preserve_inline_links=recovery_profile)
+            render_report(
+                *report_args,
+                price=report_price,
+                preserve_inline_links=recovery_profile,
+                report_completion_policy=report_completion_policy,
+            )
             if optimized
             else _report(*report_args)
         )
@@ -1340,6 +1434,9 @@ def _execute(
             "review_passed": bool(review and cast(WebReviewBody, review.payload).review_passed),
             "executions": executions,
             "epochs": epoch,
+            **({"report_completion_policy": True} if report_completion_policy else {}),
+            **({"compact_acquisition_context": True} if compact_acquisition_context else {}),
+            **({"direct_pdf_reading": True} if direct_pdf_reading else {}),
             **({"execution_profile": execution_profile} if execution_profile is not None else {}),
             **({"reassessment_from_epoch": reassessment_from_epoch} if reassessment_from_epoch is not None else {}),
             **(
@@ -1372,6 +1469,9 @@ def run_workflow(
     stable_evidence_from_epoch: int | None = None,
     batch_common_updates_from_epoch: int | None = None,
     execution_profile: str | None = None,
+    report_completion_policy: bool = False,
+    compact_acquisition_context: bool = False,
+    direct_pdf_reading: bool = False,
     build_pdf_reader: PdfReaderBuilder | None = None,
     second_opinion: SecondOpinion | None = None,
 ) -> dict[str, bytes]:
@@ -1390,6 +1490,9 @@ def run_workflow(
         stable_evidence_from_epoch=stable_evidence_from_epoch,
         batch_common_updates_from_epoch=batch_common_updates_from_epoch,
         execution_profile=execution_profile,
+        report_completion_policy=report_completion_policy,
+        compact_acquisition_context=compact_acquisition_context,
+        direct_pdf_reading=direct_pdf_reading,
         build_pdf_reader=build_pdf_reader,
         second_opinion=second_opinion,
     )
@@ -1461,6 +1564,9 @@ def _reconstruct(original: Mapping[str, bytes], mode: Literal["live", "replay"])
         stable_evidence_from_epoch=json.loads(original["manifest.json"]).get("stable_evidence_from_epoch"),
         batch_common_updates_from_epoch=json.loads(original["manifest.json"]).get("batch_common_updates_from_epoch"),
         execution_profile=json.loads(original["manifest.json"]).get("execution_profile"),
+        report_completion_policy=json.loads(original["manifest.json"]).get("report_completion_policy", False),
+        compact_acquisition_context=json.loads(original["manifest.json"]).get("compact_acquisition_context", False),
+        direct_pdf_reading=json.loads(original["manifest.json"]).get("direct_pdf_reading", False),
         build_pdf_reader=saved_pdf_reader,
         second_opinion=saved_second_opinion,
     )

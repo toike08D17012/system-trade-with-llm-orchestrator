@@ -103,6 +103,7 @@ def render_report(
     price: dict[str, JsonValue] | None = None,
     *,
     preserve_inline_links: bool = True,
+    report_completion_policy: bool = False,
 ) -> bytes:
     """Render recorded analysis and calculations using the approved section order."""
     originals = report_texts(artifacts)
@@ -115,6 +116,9 @@ def render_report(
         raise ValueError("template_translation_language_invalid")
     main = cast(ConfiguredMainBody, artifacts["orchestrator"].payload)
     review = cast(ConfiguredReviewBody, artifacts["primary_reviewer"].payload)
+
+    passed_label = "通過。" if report_completion_policy else "通過（暫定）。"
+    review_label = passed_label if review.review_passed else "未通過。結論は未採用。"
 
     display = _display_linked if preserve_inline_links else _display
 
@@ -140,7 +144,11 @@ def render_report(
         + _DECISIONS[main.conclusions[1].decision]
         + "」。**",
         ">",
-        "> 分析状態：暫定。正式な収束・最終鮮度確認・分析完了は未達。",
+        (
+            "> 一次レビュー：" + ("通過。" if review.review_passed else "未通過。結論は未採用。")
+            if report_completion_policy
+            else "> 分析状態：暫定。正式な収束・最終鮮度確認・分析完了は未達。"
+        ),
         "",
         "## 1. 結論",
         "",
@@ -353,7 +361,7 @@ def render_report(
                 else "設定で宣言された異なるモデル系統によるレビュー。"
             ),
             "",
-            "一次レビュー：" + ("通過（暫定）。" if review.review_passed else "未通過。結論は未採用。"),
+            "一次レビュー：" + review_label,
             "",
             f"指摘は{len(review.findings)}件。未解決の指摘を以下に保持する。",
             "",
@@ -371,7 +379,12 @@ def render_report(
         [
             "",
             "一次レビューは統合分析と計算結果に対するもので、翻訳後の文書への追加レビューは実施していない。",
-            "正式な探索収束・最終鮮度確認・分析完了は未達。最終判断と売買は人間が行う。",
+            (
+                "運用上の完了条件は一次レビュー通過、保存バンドルの検証、オフライン再生の成功。"
+                "最終判断と売買は人間が行う。"
+                if report_completion_policy
+                else "正式な探索収束・最終鮮度確認・分析完了は未達。最終判断と売買は人間が行う。"
+            ),
             "",
             "関連成果物：[統合分析](orchestrator.json)・[レビュー](primary_reviewer.json)・[共通入力](input/common-input.json)。",
             "",

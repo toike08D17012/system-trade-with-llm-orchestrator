@@ -256,13 +256,16 @@ def execute(args: argparse.Namespace) -> int:
                     )
 
                     execution_profile: str | None = RECOVERY_PROFILE
+                    compact_acquisition_context = True
+                    direct_pdf_reading = True
                     if args.resume_from is not None:
                         source_options = args.resume_from / "runtime-options.json"
-                        execution_profile = (
-                            json.loads(source_options.read_bytes()).get("execution_profile")
-                            if source_options.is_file()
-                            else None
+                        saved_runtime_options = (
+                            json.loads(source_options.read_bytes()) if source_options.is_file() else {}
                         )
+                        execution_profile = saved_runtime_options.get("execution_profile")
+                        compact_acquisition_context = saved_runtime_options.get("compact_acquisition_context", False)
+                        direct_pdf_reading = saved_runtime_options.get("direct_pdf_reading", False)
                     completed_turns, resume_stamps = (
                         load_completed_turns(args.resume_from, include_pending_snapshots=True)
                         if args.resume_completed_turns and execution_profile is not None
@@ -327,6 +330,8 @@ def execute(args: argparse.Namespace) -> int:
                         json.dumps(
                             {
                                 "reassessment_from_epoch": reassessment_from_epoch,
+                                **({"compact_acquisition_context": True} if compact_acquisition_context else {}),
+                                **({"direct_pdf_reading": True} if direct_pdf_reading else {}),
                                 "stable_evidence_from_epoch": stable_evidence_from_epoch,
                                 "batch_common_updates_from_epoch": batch_common_updates_from_epoch,
                                 **({"execution_profile": execution_profile} if execution_profile is not None else {}),
@@ -569,6 +574,9 @@ def execute(args: argparse.Namespace) -> int:
                         baseline_files=baseline,
                         build_pdf_reader=lambda _item, raw: build_pdf_reader(raw, args.runtime / "pdf-readers"),
                         second_opinion=invoke_antigravity,
+                        report_completion_policy=execution_profile is not None,
+                        compact_acquisition_context=compact_acquisition_context,
+                        direct_pdf_reading=direct_pdf_reading,
                         resume_stamps=resume_stamps or None,
                         reassessment_from_epoch=reassessment_from_epoch,
                         stable_evidence_from_epoch=stable_evidence_from_epoch,
