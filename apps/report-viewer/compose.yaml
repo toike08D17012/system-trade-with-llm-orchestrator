@@ -1,0 +1,12 @@
+name: report-viewer
+
+services:
+  report-viewer:
+    build: .
+    image: report-viewer:local
+    ports:
+      # Loopback only; expose to the tailnet with `tailscale serve`.
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ../../reports:/data/reports:ro
+    restart: unless-stopped
