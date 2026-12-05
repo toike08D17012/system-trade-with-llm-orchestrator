@@ -1,0 +1,41 @@
+{% extends "base.html.j2" %}
+{% macro badges(entry) -%}
+  {% if entry.status %}<span class="badge {{ 'ok' if entry.status == 'completed' else 'warn' }}">{{ entry.status }}</span>{% endif %}
+  {% if entry.review_passed is not none %}<span class="badge {{ 'ok' if entry.review_passed else 'warn' }}">review {{ "passed" if entry.review_passed else "not passed" }}</span>{% endif %}
+{%- endmacro %}
+{% block content %}
+<form class="search" method="get" action="/">
+  <input type="search" name="q" value="{{ query }}" placeholder="銘柄名・コード・業種・判断で検索(スペース区切りでAND)" autofocus>
+  <button type="submit">検索</button>
+  {% if query %}<a href="/">クリア</a>{% endif %}
+</form>
+<p class="muted">
+  {% if query %}「{{ query }}」: {{ groups | length }} / {{ total_groups }} 銘柄{% else %}{{ total_groups }} 銘柄 · {{ total_reports }} 件のレポート{% endif %}
+</p>
+<div class="cards">
+{% for group in groups %}
+  {% set latest = group.reports[0] %}
+  <section class="card">
+    <a class="card-main" href="/report/{{ latest.relative_path | urlencode }}">
+      <div class="name">{{ group.name or "銘柄名不明" }}</div>
+      <div class="muted">{{ group.code }}{% if group.sector %} · {{ group.sector }}{% endif %}</div>
+      {% if latest.summary %}<div class="summary">{{ latest.summary }}</div>{% endif %}
+      <div class="muted">{{ badges(latest) }} {{ latest.modified.strftime("%Y-%m-%d %H:%M UTC") }}</div>
+    </a>
+    {% if group.reports | length > 1 %}
+    <details>
+      <summary>過去のレポート {{ group.reports | length - 1 }} 件</summary>
+      <ul>
+      {% for entry in group.reports[1:] %}
+        <li><a href="/report/{{ entry.relative_path | urlencode }}">{{ entry.modified.strftime("%Y-%m-%d %H:%M") }}</a>
+          {{ badges(entry) }}{% if entry.summary %}<span class="muted">{{ entry.summary }}</span>{% endif %}</li>
+      {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </section>
+{% else %}
+  <p>{% if query %}該当するレポートがありません。{% else %}レポートが見つかりません。{% endif %}</p>
+{% endfor %}
+</div>
+{% endblock %}

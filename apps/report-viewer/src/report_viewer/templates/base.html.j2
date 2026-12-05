@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Research Reports{% endblock %}</title>
+<style>
+:root { --fg:#1f2328; --muted:#59636e; --border:#d1d9e0; --bg:#fff; --soft:#f6f8fa; --accent:#0969da; --ok:#1a7f37; --warn:#9a6700; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg:#e6edf3; --muted:#9198a1; --border:#3d444d; --bg:#0d1117; --soft:#151b23; --accent:#4493f8; --ok:#3fb950; --warn:#d29922; }
+}
+* { box-sizing: border-box; }
+body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Segoe UI", sans-serif;
+  color:var(--fg); background:var(--bg); line-height:1.7; }
+a { color:var(--accent); text-decoration:none; }
+a:hover { text-decoration:underline; }
+header.site { border-bottom:1px solid var(--border); padding:12px 20px; background:var(--soft); }
+header.site a { color:var(--fg); font-weight:600; }
+main { max-width:1200px; margin:0 auto; padding:20px; }
+.muted { color:var(--muted); font-size:.85em; }
+.badge { display:inline-block; padding:0 8px; border-radius:999px; border:1px solid var(--border); font-size:.75em; margin-right:4px; }
+.badge.ok { color:var(--ok); border-color:var(--ok); }
+.badge.warn { color:var(--warn); border-color:var(--warn); }
+.search { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+.search input { flex:1; font-size:1em; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--fg); }
+.search button { padding:8px 16px; border:1px solid var(--border); border-radius:8px; background:var(--soft); color:var(--fg); cursor:pointer; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:12px; }
+.card { border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+.card-main { display:block; padding:12px 14px; color:var(--fg); }
+.card-main:hover { background:var(--soft); text-decoration:none; }
+.card .name { font-size:1.15em; font-weight:700; }
+.card .summary { margin:6px 0; }
+.card details { border-top:1px solid var(--border); padding:6px 14px; font-size:.9em; }
+.card details ul { margin:4px 0; padding-left:18px; }
+.card details li .muted { margin-left:6px; }
+.layout { display:grid; grid-template-columns: 240px minmax(0,1fr); gap:32px; }
+nav.toc { position:sticky; top:16px; align-self:start; font-size:.85em; max-height:calc(100vh - 32px); overflow:auto; }
+nav.toc ol { padding-left:18px; margin:0; }
+article table { border-collapse:collapse; display:block; overflow-x:auto; max-width:100%; margin:12px 0; }
+article th, article td { border:1px solid var(--border); padding:6px 10px; vertical-align:top; }
+article th { background:var(--soft); }
+article blockquote { margin:12px 0; padding:4px 16px; border-left:4px solid var(--accent); background:var(--soft); }
+article h1 { font-size:1.6em; } article h2 { border-bottom:1px solid var(--border); padding-bottom:4px; margin-top:2em; }
+article code { background:var(--soft); padding:1px 4px; border-radius:4px; }
+article pre { background:var(--soft); padding:12px; overflow-x:auto; }
+@media (max-width: 800px) { .layout { grid-template-columns: 1fr; } nav.toc { position:static; max-height:none; } }
+</style>
+</head>
+<body>
+<header class="site"><a href="/">📊 Research Reports</a></header>
+<main>{% block content %}{% endblock %}</main>
+</body>
+</html>

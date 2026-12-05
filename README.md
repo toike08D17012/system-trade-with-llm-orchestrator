@@ -256,6 +256,8 @@ stderrへ出力し、設定内容の不正は終了code 3、pathまたはfileの
 | `reports/JP/<銘柄コード>/<run_id>/` | 銘柄別の調査実行バンドル | 追跡対象外のローカル生成物 |
 | `reports/agent-reports/` | 銘柄調査・レビュー・監査の中間レポート | 形式は今後確定。旧開発用報告をローカルに退避 |
 | `reports/finalized-reports/` | 人間向けに確定した個別株調査・スクリーニングレポート | 空。形式は今後確定 |
+| `apps/report-viewer/` | `reports/` の `report.md` を一覧・検索・閲覧する読み取り専用ローカルWEBサーバー(独立プロジェクト) | [使い方](docs/guides/report-viewer.md) |
+| `docs/guides/` | 利用者向けの操作ガイド | レポートビューアの使い方あり |
 | `docker/` | 標準開発環境のDockerfile、Compose設定、実行ラッパー | 構成あり |
 | `scripts/` | Coding Agent CLIの導入補助、pre-commit・CI検証ラッパー | 構成あり |
 | `schemas/` | 生成JSON Schema | 既存28契約と目的別分析・役割設定・独立Web調査の追加5契約、計33公開Schemaあり |

@@ -1,0 +1,13 @@
+{% extends "base.html.j2" %}
+{% block title %}{{ issuer.name ~ " (" ~ code ~ ")" if issuer else path }}{% endblock %}
+{% block content %}
+<p class="muted"><a href="/">← 一覧へ戻る</a> · {{ path }}</p>
+{% if issuer %}<p class="issuer"><strong>{{ issuer.name }}</strong> <span class="muted">{{ code }}{% if issuer.sector %} · {{ issuer.sector }}{% endif %}</span></p>{% endif %}
+<div class="layout">
+  <nav class="toc">
+    {% if toc %}<strong>目次</strong>
+    <ol>{% for anchor, text in toc %}<li><a href="#{{ anchor }}">{{ text }}</a></li>{% endfor %}</ol>{% endif %}
+  </nav>
+  <article>{{ body | safe }}</article>
+</div>
+{% endblock %}
