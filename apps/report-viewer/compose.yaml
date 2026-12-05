@@ -4,6 +4,9 @@ services:
   report-viewer:
     build: .
     image: report-viewer:local
+    # Run as the host owner of reports/ so owner-only (700/600) files copied
+    # by scp stay readable without chmod. Still non-root; the mount is read-only.
+    user: "1000:1000"
     ports:
       # Loopback only; expose to the tailnet with `tailscale serve`.
       - "127.0.0.1:8765:8765"
